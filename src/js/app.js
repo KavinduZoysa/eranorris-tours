@@ -408,8 +408,21 @@ function padT() {
 // switching service) puts the overview back. 'user': the visitor panned or zoomed, so the app
 // leaves it.
 let view = 'overview';
+// Leaflet ignores a new view while a zoom animation is still running (for example "Back", then
+// at once "Plan a tour"). A view asked for then is set when the animation ends.
+let zooming = false,
+  redo = false;
+map.on('zoomanim', () => (zooming = true));
+map.on('zoomend', () => {
+  zooming = false;
+  if (!redo) return;
+  redo = false;
+  if (view === 'overview') fit();
+  else if (view === 'route') viewTransfer();
+});
 function fit() {
   view = 'overview';
+  if (zooming) return void (redo = true);
   map.invalidateSize({ pan: false });
   if (!map.getSize().x) {
     if (!map._loaded) map.setView([7.85, 80.75], 7.5);
@@ -462,6 +475,23 @@ const openOnKey = (id) => (e) => {
   openDest(id);
 };
 const markers = {};
+// Phones: a dot's tap area is larger than the dot (app.css), so the areas of two dots close
+// together overlap, and the dot drawn on top would get the tap. The dot nearest the finger
+// gets it instead. (A key press has no position: it stays with its own place.)
+function nearDot(id, e) {
+  const isDot = (x) => x && x.classList.contains('dot') && !x.classList.contains('off');
+  if (!isDot(markers[id].getElement()?.firstElementChild) || !e || e.clientX === undefined) return id;
+  let best = id,
+    min = Infinity;
+  DESTS.forEach((d) => {
+    const pin = markers[d.id].getElement()?.firstElementChild;
+    if (!isDot(pin)) return;
+    const r = pin.querySelector('.med').getBoundingClientRect(),
+      dist = Math.hypot(e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2);
+    if (dist < min) [best, min] = [d.id, dist];
+  });
+  return best;
+}
 DESTS.forEach((d, i) => {
   // Changed: the design's empty <image-slot> placeholders are filled with the supplied photos.
   // --dl staggers the "you can choose these" pulse (see hintPins).
@@ -473,7 +503,11 @@ DESTS.forEach((d, i) => {
   const m = L.marker([d.lat, d.lng], { icon, keyboard: true, title: d.name, riseOnHover: true }).addTo(map);
   // Changed: while dropping a pin, tapping a place puts the pin there (it used to do nothing,
   // which on phones made large parts of the map untappable in pin mode).
-  m.on('click', () => (picking ? map.fire('click', { latlng: L.latLng(d.lat, d.lng) }) : tapPlace(d.id)));
+  m.on('click', (e) => {
+    const id = nearDot(d.id, e.originalEvent);
+    if (picking) map.fire('click', { latlng: L.latLng(D[id].lat, D[id].lng) });
+    else tapPlace(id);
+  });
   // Added: markers are focusable (Leaflet) — make them announce properly and open with Enter/Space.
   const el = m.getElement();
   el.setAttribute('aria-label', `${d.name}, ${CATS[d.cat].label}: ${d.hl}`);
@@ -1167,8 +1201,10 @@ function renderCardState() {
 function addFromCard() {
   const id = active;
   if (draft) S.exps = [...S.exps.filter((x) => X[x].destinationId !== id), ...draft];
+  browsing = false; // phones: the trip sheet comes back, as after + on a place card
   closeCard();
   addStop(id);
+  if (sheet.contains(document.activeElement)) tripTg.focus({ preventScroll: true }); // the place card that opened it has gone
 }
 card.addEventListener('click', (e) => {
   const a = e.target.closest('[data-act]');
@@ -2126,6 +2162,8 @@ function viewTransfer() {
   const a = trPt('from'),
     b = trPt('to');
   if (a && b) {
+    view = 'route';
+    if (zooming) return void (redo = true); // see fit()
     map.invalidateSize({ pan: false });
     map.fitBounds(
       L.latLngBounds([
@@ -2138,7 +2176,6 @@ function viewTransfer() {
         maxZoom: 10,
       },
     );
-    view = 'route';
   } else if (view === 'route') fit();
 }
 Object.entries(TSEL).forEach(([k, sel]) =>

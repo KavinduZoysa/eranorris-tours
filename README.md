@@ -369,6 +369,8 @@ A place opens as the dialog with tick boxes, on every screen size.
 - No heading, no guide line, no district names, no sea names and no grid lines.
 - Each place is a small dot in the colour of its type. One place at a time shows its photo:
   the place whose card is in view. Places in the trip show their photo and their number.
+  A dot's tap area is larger than the dot. Where the areas of two dots overlap, the dot nearest
+  the finger gets the tap (`nearDot()`), not the one drawn on top.
 - Zoomed in (zoom 8.75 and closer), every place shows its photo and its name again.
 - While the trip sheet is on screen, the filter buttons are hidden, the search box says
   "Add a place", and the places that are not in the trip are smaller and paler.
@@ -419,6 +421,8 @@ details step has only the send button at the bottom (the round arrow is the way 
   not each one. To change them, open the place from the trip sheet. The desktop review
   still lists each one with a remove button.
 - Opening a place never moves or zooms the map.
+- Leaflet ignores a new map view while a zoom animation is still running. So a view asked for
+  then (for example "Back", then at once "Plan a tour") is set when the animation ends.
 - Links work as before: `/#place=<id>`, `/#experiences=<id>` and `/#exp=<experience id>` open
   the place's dialog; `/#add=<id>` adds it and shows the trip sheet.
 - The page still scrolls. A swipe on the sheet moves the page; one finger on the map moves the
