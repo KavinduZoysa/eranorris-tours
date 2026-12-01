@@ -208,14 +208,16 @@ export const PHOTO_CREDITS = {
 };
 
 // Confirm: site.config.mjs → confirmed.pickups.
+// Where a tour can start or end, besides the 16 places (DESTS): the two airports, Colombo,
+// Negombo and the cruise terminal. On the map they are squares (app.js: hubMarkers). Kandy and
+// Galle were here too ("any hotel in …") until November 2026; the places themselves are
+// start points now.
 export const PICKUPS = [
   { id: 'cmb', code: 'CMB', name: 'Bandaranaike International Airport', short: 'CMB Airport', sub: 'Katunayake · main international airport', lat: 7.1808, lng: 79.8841 },
   { id: 'colombo', code: 'CMB·C', name: 'Colombo city', short: 'Colombo', sub: 'Any hotel or address in Colombo', lat: 6.9271, lng: 79.8612 },
   { id: 'negombo', code: 'NEG', name: 'Negombo', short: 'Negombo', sub: 'Beach hotels, 20 min from the airport', lat: 7.2083, lng: 79.8358 },
   { id: 'port', code: 'PORT', name: 'Colombo Port cruise terminal', short: 'Colombo Port', sub: 'For cruise passengers', lat: 6.9447, lng: 79.8466 },
   { id: 'hri', code: 'HRI', name: 'Mattala Rajapaksa International Airport', short: 'HRI Airport', sub: 'Hambantota · south coast', lat: 6.2845, lng: 81.124 },
-  { id: 'kandy-p', code: 'KDY', name: 'Kandy', short: 'Kandy', sub: 'Any hotel in Kandy', lat: 7.2906, lng: 80.6337 },
-  { id: 'galle-p', code: 'GAL', name: 'Galle', short: 'Galle', sub: 'Any hotel in Galle or the fort', lat: 6.0329, lng: 80.2168 },
 ];
 
 // Confirm: site.config.mjs → confirmed.vehicles. Models and capacities come from the design.

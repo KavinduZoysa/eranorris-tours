@@ -51,7 +51,7 @@ export default {
     // confirm: a transfer request gets a quotation. The rates stay in src/data/destinations.mjs.)
     shuttleService: true, // SHUTTLE_TIMING: driver meets guests in arrivals; at the airport 3 h before a departure
     vehicles: true, //       VEHICLES: models and passenger capacities you operate
-    pickups: true, //        PICKUPS: you collect from every listed place (incl. Colombo Port, Mattala)
+    pickups: true, //        a tour starts and ends at any PICKUPS place (incl. Colombo Port, Mattala) or any of the 16 places, and may end somewhere else than it starts
     hotelOptions: true, //   the quote form's hotel choices (Budget / Mid-range / Luxury) are services you offer
     destinationCopy: true, // the 16 destination descriptions, suggested nights and seasons
     experiences: true, //    src/data/experiences.mjs: each one is offered/arranged, and its text is right

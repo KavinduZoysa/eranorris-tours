@@ -35,6 +35,7 @@ const phone = () => phoneMq.matches;
 const sheet = $('#sheet'); // the place cards
 let browsing = false, // the place cards are showing although a trip has been started
   focusId = null; // the place whose card is in view: its marker shows its photo
+let choosing = null; // 'start' or 'end': the visitor is choosing the tour's start or end on the map (startChoose)
 // localStorage can be unavailable (private mode, blocked storage): never let that break the planner.
 const store = {
   get() {
@@ -50,8 +51,17 @@ const store = {
     } catch (e) {}
   },
 };
-let S = Object.assign({ stops: [], pickup: null, start: '', adults: 2, children: 0 }, store.get());
+let S = Object.assign({ stops: [], pickup: null, finish: null, start: '', adults: 2, children: 0 }, store.get());
 S.stops = (S.stops || []).filter((s) => D[s.id]);
+// The tour's start (S.pickup) and end (S.finish; null: back where it started) are each a place,
+// a PICKUPS point or a pin. Until November 2026 Kandy and Galle were PICKUPS points of their own
+// ("kandy-p"): a trip saved then starts at the place itself.
+for (const k of ['pickup', 'finish']) {
+  const p = S[k];
+  if (!p || p.id === 'pin' || P[p.id] || D[p.id]) continue;
+  const id = String(p.id).replace(/-p$/, '');
+  S[k] = D[id] ? { id } : null;
+}
 // Added: selected experiences (ids from src/data/experiences.mjs), saved with the trip like stops.
 // Kept independent of the route: choosing one never adds, removes or reorders a stop.
 const X = Object.fromEntries(EXPERIENCES.filter((e) => e.available !== false).map((e) => [e.id, e]));
@@ -97,10 +107,13 @@ const fmtD = (d) => d.toLocaleDateString('en-GB', { weekday: 'short', day: 'nume
 // A stop's day numbers, used when no start date has been chosen (a quote doesn't need one).
 const dayTxt = (r) => (r.s.nights ? `Day ${r.arrive + 1}–${r.depart + 1}` : `Day ${r.arrive + 1}`);
 const fmtDs = (d) => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+// A tour's start or end: a place (D), an airport or a city point (P), or a pin.
+const locPt = (p) => (!p ? null : p.id === 'pin' ? p : D[p.id] || P[p.id]);
+const sameLoc = (a, b) => !!a && !!b && a.id !== 'pin' && a.id === b.id;
 function pickupPt() {
-  if (!S.pickup) return null;
-  return S.pickup.id === 'pin' ? S.pickup : P[S.pickup.id];
+  return locPt(S.pickup);
 }
+const finishPt = () => locPt(S.finish) || pickupPt(); // no end chosen: the tour ends where it starts
 function nearest(pt) {
   let b = null,
     bd = 1e9;
@@ -113,11 +126,13 @@ function nearest(pt) {
   });
   return b;
 }
-function pickupLabel() {
-  const p = S.pickup;
+function locLabel(p) {
   if (!p) return '';
-  return p.id === 'pin' ? 'Pin near ' + (nearest(p).short || nearest(p).name) : P[p.id].short;
+  if (p.id === 'pin') return 'Pin near ' + (nearest(p).short || nearest(p).name);
+  return D[p.id] ? D[p.id].name : P[p.id].short;
 }
+const pickupLabel = () => locLabel(S.pickup);
+const finishLabel = () => (S.finish ? locLabel(S.finish) : pickupLabel());
 const pax = () => S.adults + S.children;
 function plan() {
   let day = 0,
@@ -127,7 +142,7 @@ function plan() {
   let prev = o;
   const rows = S.stops.map((s, i) => {
     const d = D[s.id];
-    const leg = prev ? legInfo(prev, d) : null;
+    const leg = prev && prev.id !== d.id ? legInfo(prev, d) : null; // (a tour can start at its first place)
     if (leg) {
       drive += leg.min;
       km += leg.km;
@@ -137,9 +152,11 @@ function plan() {
     prev = d;
     return { s, d, i, leg, arrive, depart: day };
   });
+  // The last leg: back to the start, or on to the end chosen (none when the tour ends at its last place).
   let ret = null;
-  if (o && S.stops.length) {
-    ret = legInfo(prev, o);
+  const e = finishPt();
+  if (o && S.stops.length && e.id !== prev.id) {
+    ret = legInfo(prev, e);
     drive += ret.min;
     km += ret.km;
   }
@@ -366,6 +383,7 @@ const sideLayout = window.matchMedia('(max-width: 900px) and (max-height: 500px)
 const stacked = () => phone() || (window.innerWidth <= 1100 && !(sideLayout.matches && S.mode !== 'shuttle')); // (phones always: their sheets lie along the bottom)
 function padL() {
   if (stacked()) return 0;
+  if (choosing && sideLayout.matches) return chooseBar.getBoundingClientRect().right - mapwrap.getBoundingClientRect().left + 16; // phones held sideways: the bar is the left column
   const o = document.querySelector('.overlay');
   if (!o || o.offsetParent === null) return 0;
   return Math.max(0, o.getBoundingClientRect().right - mapwrap.getBoundingClientRect().left + 16);
@@ -380,6 +398,7 @@ function padR() {
 // Crowded markers are pushed apart, so the southern ones can sit a little below their true place.
 // Phones: the sheet that is on screen now, and how much of the map it covers.
 function sheetEl() {
+  if (choosing) return chooseBar; // choosing a tour's start or end: the bar is the sheet
   if (S.mode !== 'tour') return document.querySelector('.overlay'); // the two services, or the transfer card
   return !trip.hidden ? trip : sheet;
 }
@@ -393,6 +412,7 @@ function sheetH() {
 function padB() {
   if (!stacked()) return 30;
   if (phone()) return sheetH() + 44; // the sheet, and the credits line above it
+  if (choosing) return chooseBar.offsetHeight + 60; // choosing a start or end: the bar along the bottom (crowded southern places sit a little lower)
   return trip.hidden ? 44 : Math.min(trip.offsetHeight, 150) + 62;
 }
 function padT() {
@@ -409,20 +429,20 @@ function padT() {
 // leaves it.
 let view = 'overview';
 // Leaflet ignores a new view while a zoom animation is still running (for example "Back", then
-// at once "Plan a tour"). A view asked for then is set when the animation ends.
-let zooming = false,
-  redo = false;
-map.on('zoomanim', () => (zooming = true));
+// at once "Plan a tour"). A view asked for then is set when the animation ends. The test is
+// Leaflet's own (map._animatingZoom, Leaflet 1.9: _tryAnimatedZoom): counting "zoomanim" and
+// "zoomend" events is not enough, as two animations can start at once (a saved trip on a phone).
+const zooming = () => !!map._animatingZoom;
+let redo = false;
 map.on('zoomend', () => {
-  zooming = false;
-  if (!redo) return;
+  if (!redo || zooming()) return;
   redo = false;
   if (view === 'overview') fit();
   else if (view === 'route') viewTransfer();
 });
 function fit() {
   view = 'overview';
-  if (zooming) return void (redo = true);
+  if (zooming()) return void (redo = true);
   map.invalidateSize({ pan: false });
   if (!map.getSize().x) {
     if (!map._loaded) map.setView([7.85, 80.75], 7.5);
@@ -534,6 +554,36 @@ AIRPORT_IDS.forEach((id) => {
   });
   airMarkers[id] = m;
 });
+// The tour's start or end can also be an airport, Colombo, Negombo or the port (PICKUPS). While
+// the visitor chooses one (startChoose) they are squares beside the places, laid out with them
+// (layoutPins) and named. A tap or Enter chooses one.
+const CITY =
+  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" aria-hidden="true"><path d="M4 21V9l6-4v16M10 21V3l10 4v14M3 21h18"></path></svg>';
+const ANCHOR =
+  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5" r="2.5"></circle><path d="M12 7.5V21M7 11h10M4 14a8 8 0 0 0 16 0"></path></svg>';
+const HUB_POS = { cmb: 'r', hri: 'r', colombo: 'r', negombo: 'l', port: 'l' }; // which side its name goes first
+const hubMarkers = {};
+PICKUPS.forEach((h) => {
+  const ic = AIRPORT_IDS.includes(h.id) ? PLANE : h.id === 'port' ? ANCHOR : CITY;
+  const m = L.marker([h.lat, h.lng], {
+    icon: L.divIcon({
+      className: '',
+      iconSize: [0, 0],
+      html: `<div class="pin hub ${HUB_POS[h.id] || 'r'}"><span class="stem"></span><span class="pt"></span><span class="med">${ic}</span><span class="lbl">${h.short}</span></div>`,
+    }),
+    keyboard: true,
+    title: h.name,
+    zIndexOffset: 2500,
+  });
+  m.on('click', () => chooseAt(h.id));
+  m.on('add', () => {
+    const el = m.getElement();
+    el.dataset.hub = h.id;
+    el.setAttribute('aria-label', `${h.name}: ${h.sub}`);
+    el.addEventListener('keydown', openOnKey(h.id));
+  });
+  hubMarkers[h.id] = m;
+});
 function renderPins() {
   // Phones: places are dots until the map is zoomed in (ZIN); see "Phones" below and app.css.
   const ph = phone(),
@@ -552,7 +602,7 @@ function renderPins() {
     pin.classList.toggle('focus', focus);
     pin.classList.toggle('dot', ph && !zin && idx === -1 && !role && !focus && active !== d.id);
     // The category filter belongs to the tour planner; the other views show every place.
-    pin.classList.toggle('off', S.mode === 'tour' && !(filter === 'all' || d.cat === filter || idx > -1 || active === d.id));
+    pin.classList.toggle('off', S.mode === 'tour' && !choosing && !(filter === 'all' || d.cat === filter || idx > -1 || active === d.id)); // choosing a start or end: every place
     pin.querySelector('.no').textContent = idx > -1 ? idx + 1 : role ? tBadge(role) : '';
     markers[d.id].setZIndexOffset(active === d.id ? 2000 : focus ? 1500 : idx > -1 ? 1000 : 0);
     // Added: filtered-out (invisible) markers leave the tab order.
@@ -591,6 +641,15 @@ function layoutPins() {
       pr: active === d.id ? 0 : idx > -1 || hs ? 1 : 2,
     });
   });
+  // Choosing a tour's start or end: the airport and city squares take part too.
+  if (choosing)
+    PICKUPS.forEach((h) => {
+      const el = hubMarkers[h.id].getElement(),
+        pin = el && el.firstElementChild;
+      if (!pin) return;
+      const p = map.latLngToLayerPoint([h.lat, h.lng]);
+      items.push({ d: { id: h.id, pos: HUB_POS[h.id] }, pin, p, x: p.x, y: p.y, idx: -1, hs: false, rr: phone() ? 13 : 17, m: 3, pr: 1 });
+    });
   const fixed = [];
   fixedMarkers().forEach((m) => {
     const p = map.latLngToLayerPoint(m.getLatLng());
@@ -687,7 +746,7 @@ function placeLabels(items, R) {
     layoutPins();
     return;
   }
-  if (phone() && !mapwrap.classList.contains('zin')) return; // phones show no names at this zoom (app.css)
+  if (phone() && !mapwrap.classList.contains('zin') && !choosing) return; // phones show no names at this zoom (app.css), except while choosing a start or end
   const obst = [];
   const hit = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
   items.forEach((o) => {
@@ -720,7 +779,7 @@ function placeLabels(items, R) {
       tl = map.containerPointToLayerPoint([4, 4]),
       br = map.containerPointToLayerPoint([cr.width - 4, cr.height - 4]);
     edge = [tl.x, tl.y, br.x, br.y];
-    document.querySelectorAll('.overlay>*,.leaflet-control,.trip:not([hidden]),.pinbanner:not([hidden])').forEach((e) => {
+    document.querySelectorAll('.overlay>*,.leaflet-control,.trip:not([hidden]),.pinbanner:not([hidden]),.choosebar:not([hidden])').forEach((e) => {
       const b = e.getBoundingClientRect();
       if (!b.width) return;
       const a = map.containerPointToLayerPoint([b.left - cr.left, b.top - cr.top]);
@@ -759,8 +818,11 @@ function placeLabels(items, R) {
     // A place in the trip always shows its name, even with no free spot for it.
     const forced = !pick && o.pr < 2;
     if (forced) {
-      const [dx, dy] = C[o.d.pos];
-      pick = { dx, dy, rc: [o.x + dx, o.y + dy, o.x + dx + w, o.y + dy + h] };
+      // Its own side, unless that runs off the map's edge: then the first side that stays on it.
+      const at = (k) => [C[k][0], C[k][1], [o.x + C[k][0], o.y + C[k][1], o.x + C[k][0] + w, o.y + C[k][1] + h]];
+      const k = [o.d.pos, 'r', 'l', 't', 'b', 'tr', 'tl', 'br', 'bl'].find((k) => inside(at(k)[2])) || o.d.pos;
+      const [dx, dy, rc] = at(k);
+      pick = { dx, dy, rc };
     }
     o.pin.classList.toggle('nolbl', !pick);
     // Added: such a name may lie over a neighbour, so it lets taps through to the marker under it.
@@ -788,7 +850,7 @@ function hideSeaLabels() {
   const hit = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
   const obs = [
     ...document.querySelectorAll(
-      '.pin:not(.nolbl):not(.off) .lbl,.pin:not(.off) .med,.pk .pl,.pk .sq,.overlay>*,.leaflet-control,.trip:not([hidden]),.pinbanner:not([hidden])',
+      '.pin:not(.nolbl):not(.off) .lbl,.pin:not(.off) .med,.pk .pl,.pk .sq,.overlay>*,.leaflet-control,.trip:not([hidden]),.pinbanner:not([hidden]),.choosebar:not([hidden])',
     ),
   ].map(rr);
   // Added: on stacked layouts a sea or district name cut by the map's edge is hidden too.
@@ -809,9 +871,10 @@ map.on('zoomend', () => (phone() ? renderPins() : layoutPins())); // phones: dot
 map.on('moveend', () => stacked() && layoutPins());
 document.fonts && document.fonts.ready.then(() => layoutPins());
 let pkMarker = null, // tour: the starting point
+  pkEnd = null, // tour: the end, when it is not the start
   trMarkers = []; // transfer: A or B, when it is not a destination or an airport (renderTrMarkers)
 // Markers that are not destinations: the destination pins and their names keep clear of them.
-const fixedMarkers = () => (S.mode === 'shuttle' ? [...AIRPORT_IDS.map((id) => airMarkers[id]), ...trMarkers] : [pkMarker]).filter((m) => m && map.hasLayer(m));
+const fixedMarkers = () => (S.mode === 'shuttle' ? [...AIRPORT_IDS.map((id) => airMarkers[id]), ...trMarkers] : [pkMarker, pkEnd]).filter((m) => m && map.hasLayer(m));
 // Each service marks only its own choices on the map.
 function tripIdx(id) {
   return S.mode === 'tour' ? S.stops.findIndex((s) => s.id === id) : -1;
@@ -821,10 +884,8 @@ function trRole(id) {
   return S.tr.from && S.tr.from.id === id ? 'from' : S.tr.to && S.tr.to.id === id ? 'to' : null;
 }
 function renderPickupMarker() {
-  if (pkMarker) {
-    map.removeLayer(pkMarker);
-    pkMarker = null;
-  }
+  [pkMarker, pkEnd].forEach((m) => m && map.removeLayer(m));
+  pkMarker = pkEnd = null;
   trMarkers.forEach((m) => map.removeLayer(m));
   trMarkers = [];
   const sh = S.mode === 'shuttle';
@@ -834,21 +895,29 @@ function renderPickupMarker() {
     else if (!sh && map.hasLayer(m)) map.removeLayer(m);
   });
   if (sh) return renderTrMarkers();
-  const p = S.mode === 'tour' && pickupPt();
-  if (!p) return;
-  const isPin = S.pickup.id === 'pin';
+  if (S.mode !== 'tour' || !S.pickup) return;
+  pkMarker = endMarker('pickup', S.finish ? 'Start' : 'Start & end');
+  if (S.finish) pkEnd = endMarker('finish', 'End');
+}
+// The tour's start (k 'pickup'), or its end ('finish') when that is somewhere else. A pin can be
+// dragged. Phones show the word only when there are two (.se), and never the name.
+function endMarker(k, word) {
+  const p = locPt(S[k]),
+    isPin = S[k].id === 'pin';
   const icon = L.divIcon({
     className: '',
     iconSize: [0, 0],
-    html: `<div class="pk ${isPin ? 'drag' : ''}"><span class="sq"></span><span class="pl"><b>Start</b> · ${esc(pickupLabel())}</span></div>`,
+    html: `<div class="pk ${isPin ? 'drag' : ''} ${S.finish ? 'se' : ''}"><span class="sq"></span><span class="pl"><b>${word}</b><span class="nm"> · ${esc(locLabel(S[k]))}</span></span></div>`,
   });
-  pkMarker = L.marker([p.lat, p.lng], { icon, draggable: isPin, zIndexOffset: 3000, keyboard: false }).addTo(map);
+  const m = L.marker([p.lat, p.lng], { icon, draggable: isPin, zIndexOffset: 3000, keyboard: false }).addTo(map);
   if (isPin)
-    pkMarker.on('dragend', (e) => {
+    m.on('dragend', (e) => {
       const ll = e.target.getLatLng();
-      S.pickup = { id: 'pin', lat: ll.lat, lng: ll.lng };
+      S[k] = { id: 'pin', lat: ll.lat, lng: ll.lng };
       update();
     });
+  m.on('click', () => choosing && chooseLoc(S[k])); // while choosing: this flag's place (the start again: a round trip)
+  return m;
 }
 const routeLayer = L.layerGroup().addTo(map);
 function curve(a, b) {
@@ -892,12 +961,15 @@ function renderRoute() {
   const pts = [];
   if (o) pts.push(o);
   S.stops.forEach((s) => pts.push(D[s.id]));
+  // A tour that ends somewhere else: its last leg is drawn like the others. Back to the start: dashed.
+  if (o && S.stops.length && S.finish) pts.push(finishPt());
   for (let i = 0; i < pts.length - 1; i++) {
+    if (pts[i].id === pts[i + 1].id) continue; // it starts (or ends) at one of its places
     const c = curve(pts[i], pts[i + 1]);
     L.polyline(c, { className: 'route-glow', weight: 4, interactive: false }).addTo(routeLayer);
     L.polyline(c, { className: 'route', weight: 2.5, interactive: false }).addTo(routeLayer);
   }
-  if (o && S.stops.length) {
+  if (o && S.stops.length && !S.finish && o.id !== S.stops.at(-1).id) {
     L.polyline(curve(D[S.stops.at(-1).id], o), { className: 'route-ret', weight: 2, interactive: false }).addTo(
       routeLayer,
     );
@@ -1023,6 +1095,7 @@ function focusQuiet(el) {
 // opts.keepFocus: the caller places focus itself (previous / next place).
 function openDest(id, opts = {}) {
   if (picking) return;
+  if (choosing) return chooseAt(id); // a place chosen as the tour's start or end (from a marker, the search or the trip)
   if (card.hidden) {
     cardReturn = opts.ret || document.activeElement;
     hideToast();
@@ -1189,7 +1262,7 @@ function renderCardState() {
     from = pickupPt();
     fromL = 'your starting point';
   }
-  const leg = from ? legInfo(from, d) : null;
+  const leg = from && from.id !== d.id ? legInfo(from, d) : null; // (none when the tour starts here)
   $('#dcFacts').innerHTML =
     `<div><dt>${idx > -1 ? 'Your stay' : 'Suggested stay'}</dt><dd>${nightsTxt(idx > -1 ? S.stops[idx].nights : d.nights)}</dd></div>${leg ? `<div><dt>From ${esc(fromL)}</dt><dd>~${fmtDur(leg.min)} drive (est.)</dd></div>` : ''}`;
   $('#dcActions').innerHTML =
@@ -1281,19 +1354,20 @@ function moveStop(id, by) {
   update();
   toast(`${D[id].name} is now stop ${j + 1}`);
 }
-function tourCost(order, o, closed) {
+// end: where the tour finishes (null: no start chosen yet, so the route is open).
+function tourCost(order, o, end) {
   let c = 0,
     prev = o;
   order.forEach((s) => {
     c += hav(prev, D[s.id]);
     prev = D[s.id];
   });
-  if (closed) c += hav(prev, o);
+  if (end) c += hav(prev, end);
   return c;
 }
 function optimise() {
-  const closed = !!S.pickup,
-    o = pickupPt() || P.cmb;
+  const o = pickupPt() || P.cmb,
+    end = S.pickup ? finishPt() : null;
   let rest = S.stops.slice(),
     order = [],
     cur = o;
@@ -1317,7 +1391,7 @@ function optimise() {
     for (let i = 0; i < order.length - 1; i++)
       for (let j = i + 1; j < order.length; j++) {
         const t = order.slice(0, i).concat(order.slice(i, j + 1).reverse(), order.slice(j + 1));
-        if (tourCost(t, o, closed) < tourCost(order, o, closed) - 0.01) {
+        if (tourCost(t, o, end) < tourCost(order, o, end) - 0.01) {
           order = t;
           improved = true;
         }
@@ -1336,10 +1410,10 @@ function optimise() {
 }
 $('#optBtn').onclick = optimise;
 $('#tripClear').onclick = () => {
-  if (!window.confirm('Clear your tour? This removes your places, experiences and starting point.')) return;
+  if (!window.confirm('Clear your tour? This removes your places, experiences, start and end.')) return;
   S.stops = [];
   S.exps = [];
-  S.pickup = null;
+  S.pickup = S.finish = null;
   S.start = '';
   pkErr = false;
   update();
@@ -1348,8 +1422,7 @@ $('#tripClear').onclick = () => {
 
 /* trip panel (added): the compact itinerary, shown once a place is in the trip */
 const tripTg = $('#tripTg'),
-  tripBody = $('#tripBody'),
-  pkSel = $('#pkSel');
+  tripBody = $('#tripBody');
 // Open or closed is the visitor's choice once they use the toggle. Until then the layout decides:
 // open beside the map on wide screens, closed on small ones (a drawer along the bottom of the
 // map; a small card on phones held sideways).
@@ -1422,10 +1495,11 @@ $('#tripStrip').addEventListener('click', (e) => {
   if (t.dataset.open) openDest(t.dataset.open);
   else $('#addMore').click();
 });
-$('#tripStart').onclick = () => {
-  setTripOpen(true);
-  pkSel.focus();
-};
+// Start and End (rows in the trip; on phones also the two halves under the photos) are chosen on the map.
+trip.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-end]');
+  if (b) startChoose(b.dataset.end);
+});
 $('#stops').addEventListener('click', (e) => {
   const t = e.target.closest('button');
   if (!t) return;
@@ -1462,39 +1536,115 @@ $('#finishBtn').onclick = () => {
   if (S.pickup) return openReview();
   // Easy recovery: say what is missing and put the visitor on it.
   pkErr = true;
-  setTripOpen(true);
   renderPickup();
-  pkSel.focus();
+  startChoose('start');
 };
 
-/* starting point: where the trip begins and ends (S.pickup), kept apart from the places to visit */
+/* the tour's start and end: where we pick the visitors up (S.pickup), and where we drop them off
+   at the end (S.finish; null: back at the start). Both are kept apart from the places to visit,
+   and both are chosen on the map, like the places. */
 let pkErr = false; // "Finish planning" was pressed before a starting point was chosen
-pkSel.addEventListener('change', () => {
-  if (pkSel.value && pkSel.value !== 'pin') setPickup({ id: pkSel.value });
-});
+function showPt(pt) {
+  map.panInside([pt.lat, pt.lng], {
+    paddingTopLeft: [stacked() ? 20 : padL() + 60, stacked() ? padT() + 10 : 60],
+    paddingBottomRight: [padR() + 20, padB() + 30],
+  });
+}
 function setPickup(p) {
   S.pickup = p;
+  if (S.finish === p || sameLoc(S.finish, p)) S.finish = null; // the end is the start again: a round trip
   pkErr = false;
   update();
-  const pt = pickupPt();
-  if (p.id !== 'pin')
-    map.panInside([pt.lat, pt.lng], {
-      paddingTopLeft: [stacked() ? 20 : padL() + 60, stacked() ? padT() + 10 : 60],
-      paddingBottomRight: [padR() + 20, padB() + 30],
-    });
+  if (p.id !== 'pin' && view === 'user') showPt(pickupPt()); // (the whole island is in view otherwise)
   toast('Starting point set · ' + pickupLabel());
 }
+function setFinish(p) {
+  S.finish = p && p !== S.pickup && !sameLoc(p, S.pickup) ? p : null;
+  update();
+  if (S.finish && S.finish.id !== 'pin' && view === 'user') showPt(finishPt());
+  toast(S.finish ? 'End point set · ' + finishLabel() : 'Your tour ends where it starts');
+}
+// Choosing on the map: every place blinks, then the airport and city squares, in turns (app.css:
+// .choosing). A tap (or Enter) on one sets it. "Drop a pin" switches to a pin. Cancel, Esc or the
+// round back button leave everything as it was.
+const chooseBar = $('#chooseBar');
+let chooseRet = null; // what had focus before: it gets it back
+function startChoose(which) {
+  if (S.mode !== 'tour') return;
+  if (picking) stopPin();
+  closeCard();
+  if (!choosing) chooseRet = document.activeElement;
+  choosing = which;
+  $('#chTitle').textContent = which === 'start' ? 'Where does your tour start?' : 'Where does your tour end?';
+  $('#chErr').hidden = !(which === 'start' && pkErr && !S.pickup);
+  $('#chSame').hidden = which !== 'end';
+  chooseBar.hidden = false;
+  mapwrap.classList.remove('pulse');
+  mapwrap.classList.add('choosing'); // phones: the sheets step aside (app.css)
+  trip.querySelectorAll('[data-end]').forEach((b) => b.classList.toggle('now', b.dataset.end === which));
+  PICKUPS.forEach((h) => hubMarkers[h.id].addTo(map));
+  renderPins();
+  syncTripH();
+  if ((stacked() || sideLayout.matches) && view === 'overview') fit(); // the island is fitted beside the bar (phones: bigger than above the sheet)
+  if (isNarrow()) window.scrollTo({ top: 0, behavior: reduceMotion() ? 'auto' : 'smooth' });
+  $('#chTitle').focus({ preventScroll: true });
+}
+// Focus goes back to what opened the map (a row, or "Finish planning"), else to the row.
+function endFocus(el, which) {
+  const row = [...trip.querySelectorAll(`[data-end="${which}"]`)].find((b) => b.offsetParent !== null);
+  const to = el && document.contains(el) && el.offsetParent !== null ? el : row;
+  if (to) focusQuiet(to);
+}
+function stopChoose(back = true) {
+  if (!choosing) return;
+  const which = choosing,
+    ret = chooseRet;
+  choosing = chooseRet = null;
+  chooseBar.hidden = true;
+  mapwrap.classList.remove('choosing');
+  trip.querySelectorAll('[data-end].now').forEach((b) => b.classList.remove('now'));
+  PICKUPS.forEach((h) => map.removeLayer(hubMarkers[h.id]));
+  renderPins();
+  syncTripH();
+  if ((stacked() || sideLayout.matches) && view === 'overview') fit();
+  if (back) endFocus(ret, which);
+}
+function chooseLoc(loc) {
+  const which = choosing,
+    ret = chooseRet;
+  stopChoose(false);
+  if (which === 'start') setPickup(loc);
+  else setFinish(loc);
+  endFocus(ret, which);
+}
+const chooseAt = (id) => chooseLoc({ id });
+$('#chCancel').onclick = () => stopChoose();
+$('#chSame').onclick = () => {
+  const ret = chooseRet;
+  stopChoose(false);
+  setFinish(null);
+  endFocus(ret, 'end');
+};
+$('#chPin').onclick = () => {
+  const w = choosing;
+  stopChoose(false);
+  startPin(w === 'start' ? 'tour' : 'end');
+};
 function startPin(t) {
-  pinTarget = t === 'from' || t === 'to' ? t : 'tour';
+  pinTarget = t === 'from' || t === 'to' || t === 'end' ? t : 'tour'; // 'tour': the tour's start; 'end': its end
   $('#pinTxt').textContent =
-    pinTarget === 'tour' ? `${TAP} the map to set your starting point` : `${TAP} the map to set your ${TWORD[pinTarget].toLowerCase()} point`;
+    pinTarget === 'tour'
+      ? `${TAP} the map to set your starting point`
+      : pinTarget === 'end'
+        ? `${TAP} the map to set your end point`
+        : `${TAP} the map to set your ${TWORD[pinTarget].toLowerCase()} point`;
   picking = true;
   mapwrap.classList.add('picking'); // also hides the trip panel, so the whole map can be used
   $('#pinBanner').hidden = false;
   closeCard();
   const behavior = reduceMotion() ? 'auto' : 'smooth';
   // Bring the map into view: at the top of the page for a tour; below the transfer card otherwise.
-  if (pinTarget === 'tour') isNarrow() && window.scrollTo({ top: 0, behavior });
+  if (pinTarget === 'tour' || pinTarget === 'end') isNarrow() && window.scrollTo({ top: 0, behavior });
   else if (stacked()) mapwrap.scrollIntoView({ block: 'end', behavior });
   $('#pinCancel').focus({ preventScroll: true });
 }
@@ -1504,44 +1654,44 @@ function stopPin() {
   mapwrap.classList.remove('picking');
   $('#pinBanner').hidden = true;
   syncTripH();
-  if (pinTarget === 'tour') {
-    if (back && !trip.hidden && !tripBody.hidden) $('#pinBtn').focus({ preventScroll: true });
+  if (pinTarget === 'tour' || pinTarget === 'end') {
+    if (back) endFocus(null, pinTarget === 'end' ? 'end' : 'start');
   } else {
     if (stacked()) window.scrollTo({ top: 0, behavior: reduceMotion() ? 'auto' : 'smooth' });
     TSEL[pinTarget].focus({ preventScroll: true });
   }
 }
-$('#pinBtn').onclick = () => startPin();
 $('#pinCancel').onclick = stopPin;
 map.on('click', (e) => {
   if (picking) {
     stopPin();
     const pp = { id: 'pin', lat: e.latlng.lat, lng: e.latlng.lng };
-    pinTarget === 'tour' ? setPickup(pp) : setTr(pinTarget, pp);
+    if (pinTarget === 'tour') setPickup(pp);
+    else if (pinTarget === 'end') setFinish(pp);
+    else setTr(pinTarget, pp);
   }
 });
+const FLAG =
+  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4"></path><path d="M5 4h12l-2.5 4.5L17 13H5" fill="currentColor"></path></svg>';
+const FLAG_END =
+  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4"></path><path d="M5 4h12l-2.5 4.5L17 13H5"></path></svg>';
+// The Start and End rows (trip panel; phones: also the closed sheet), and the note under them.
 function renderPickup() {
-  const isPin = !!S.pickup && S.pickup.id === 'pin';
-  let o = pkSel.querySelector('option[value="pin"]');
-  if (isPin) {
-    if (!o) pkSel.add((o = new Option('', 'pin')));
-    o.textContent = pickupLabel();
-  } else if (o) o.remove();
-  pkSel.value = S.pickup ? S.pickup.id : '';
-  const note = $('#pkNote'),
-    miss = pkErr && !S.pickup;
+  const miss = pkErr && !S.pickup;
+  trip.querySelectorAll('[data-end]').forEach((b) => {
+    const st = b.dataset.end === 'start',
+      v = st ? (S.pickup ? esc(pickupLabel()) : b.classList.contains('trip-start') ? 'Tap to choose' : 'Choose on the map') : S.finish ? esc(finishLabel()) : 'Same as start';
+    b.classList.toggle('bad', st && miss);
+    b.innerHTML = `${st ? FLAG : FLAG_END}<span class="k">${st ? 'Start' : 'End'}</span><b>${v}</b><span class="chg">${st && !S.pickup ? 'Choose' : 'Change'}</span>`;
+  });
+  const pin = [S.pickup, S.finish].some((p) => p && p.id === 'pin'),
+    note = $('#pkNote');
   note.classList.toggle('bad', miss);
   note.textContent = miss
     ? 'Please choose where we pick you up, then press “Finish planning” again.'
     : !S.pickup
-      ? 'Where should we pick you up? We bring you back here at the end.'
-      : isPin
-        ? 'Drag the pin on the map to adjust it. We pick you up and bring you back here.'
-        : `${P[S.pickup.id].sub}. We pick you up and bring you back here.`;
-  // Phones: one row in the closed trip sheet says where the trip starts.
-  const ts = $('#tripStart');
-  ts.classList.toggle('bad', miss);
-  ts.innerHTML = `${PIN_ICON}<span>Start</span><b>${S.pickup ? esc(pickupLabel()) : 'Choose where we pick you up'}</b>${S.pickup ? '<span class="chg">Change</span>' : ''}`;
+      ? `${TAP} Start, then choose a place or an airport on the map. Your tour ends where it starts, unless you choose another end.`
+      : `${pin ? 'Drag a pin on the map to move it. ' : S.finish ? '' : TL[S.pickup.id].sub + '. '}${S.finish ? 'We pick you up at the start and drop you off at the end.' : 'We pick you up and bring you back here at the end.'}`;
 }
 
 /* guidance (added): one line under the heading that says what to do next */
@@ -1582,8 +1732,7 @@ function renderGuide() {
 }
 guide.addEventListener('click', (e) => {
   if (!e.target.closest('[data-start]')) return;
-  setTripOpen(true);
-  pkSel.focus();
+  startChoose('start');
 });
 // A short, soft pulse on the markers shows that they can be chosen (app.css: .pulse). It stops
 // by itself after a few seconds and does not run for visitors who prefer reduced motion.
@@ -1684,16 +1833,16 @@ function reviewRoute() {
     h += `<li class="stop"><span class="num">${r.i + 1}</span><div><span class="rv-nm">${r.d.name}</span><div class="s-sub">${stopWhen(r)}</div></div>
   <div class="stepper wide" role="group" aria-label="Nights in ${esc(r.d.name)}"><button type="button" data-n="${r.d.id}" data-d="-1" ${r.s.nights <= 0 ? 'disabled' : ''} aria-label="Fewer nights in ${esc(r.d.name)}">−</button><span>${r.s.nights}<small>${r.s.nights === 1 ? 'night' : 'nights'}</small></span><button type="button" data-n="${r.d.id}" data-d="1" ${r.s.nights >= 14 ? 'disabled' : ''} aria-label="More nights in ${esc(r.d.name)}">+</button></div>${expListHtml(r.d.id)}</li>`;
   });
-  if (p.ret) h += `<li class="leg ret">~${fmtDur(p.ret.min)} · ${p.ret.km} km</li>`;
-  return h + `</ol><div class="endpt"><span class="ic"></span><span><b>Back to</b> · ${from}</span></div>`;
+  if (p.ret) h += `<li class="leg${S.finish ? '' : ' ret'}">~${fmtDur(p.ret.min)} · ${p.ret.km} km</li>`;
+  return h + `</ol><div class="endpt"><span class="ic"></span><span><b>${S.finish ? 'End point' : 'Back to'}</b> · ${esc(finishLabel())}</span></div>`;
 }
 // Phones: the same tour as a shorter list. A place shows its nights and how many experiences
 // were ticked there; the experiences themselves are changed in the place's dialog.
 function reviewRoutePhone() {
   const p = plan(),
     from = esc(pickupLabel());
-  const end = (word) => `<div class="endpt"><span class="ic"></span><span><b>${from}</b><small>${word}</small></span></div>`;
-  let h = end('Start') + '<ol class="stops">';
+  const end = (word, nm) => `<div class="endpt"><span class="ic"></span><span><b>${nm}</b><small>${word}</small></span></div>`;
+  let h = end('Start', from) + '<ol class="stops">';
   p.rows.forEach((r) => {
     const k = expsAt(r.d.id).length,
       nm = esc(r.d.name);
@@ -1701,8 +1850,8 @@ function reviewRoutePhone() {
     h += `<li class="stop"><span class="num">${r.i + 1}</span><div><span class="rv-nm">${r.d.name}</span><div class="s-sub">${nightsTxt(r.s.nights)}${k ? ` · ${k} ${k === 1 ? 'experience' : 'experiences'}` : ''}</div></div>
   <div class="stepper" role="group" aria-label="Nights in ${nm}"><button type="button" data-n="${r.d.id}" data-d="-1" ${r.s.nights <= 0 ? 'disabled' : ''} aria-label="Fewer nights in ${nm}">−</button><span>${r.s.nights}</span><button type="button" data-n="${r.d.id}" data-d="1" ${r.s.nights >= 14 ? 'disabled' : ''} aria-label="More nights in ${nm}">+</button></div></li>`;
   });
-  if (p.ret) h += `<li class="leg ret">${fmtDur(p.ret.min)} · ${p.ret.km} km</li>`;
-  return h + '</ol>' + end('End');
+  if (p.ret) h += `<li class="leg${S.finish ? '' : ' ret'}">${fmtDur(p.ret.min)} · ${p.ret.km} km</li>`;
+  return h + '</ol>' + end('End', esc(finishLabel()));
 }
 // Phones: one line under the title, for example "3 places · 6 nights · about 725 km".
 function reviewMeta() {
@@ -1805,7 +1954,7 @@ function openDetails() {
     `<div class="modal dt" role="dialog" aria-modal="true" aria-labelledby="mTitle">
  <div class="m-sum"><p class="eyebrow">Your tour</p><h3>${p.nights + 1} ${p.nights ? 'days' : 'day'} in Sri Lanka</h3>
   <ol class="m-stops">${p.rows.map((r) => `<li><span class="n">${String(r.i + 1).padStart(2, '0')}</span><span class="nm">${r.d.name}</span><span class="dt">${nightsTxt(r.s.nights)}</span>${mExp(r.d.id)}</li>`).join('')}</ol>${mAlso()}
-  <dl class="m-facts"><div><dt>Starting point</dt><dd>${esc(pickupLabel())}</dd></div><div><dt>Driving (est.)</dt><dd>~${fmtDur(p.drive)} · ${p.km} km</dd></div></dl></div>
+  <dl class="m-facts"><div><dt>Starting point</dt><dd>${esc(pickupLabel())}</dd></div>${S.finish ? `<div><dt>End point</dt><dd>${esc(finishLabel())}</dd></div>` : ''}<div><dt>Driving (est.)</dt><dd>~${fmtDur(p.drive)} · ${p.km} km</dd></div></dl></div>
  <form class="m-form" id="qform" novalidate><button type="button" class="m-close" data-close aria-label="Close">×</button>
   <p class="m-step">Step 2 of 2 · Your details</p>
   <h2 id="mTitle" tabindex="-1">Request your private tour</h2><p>Tell us when you’d like to travel and how to reach you. ${SITE.quoteEndpoint ? 'We’ll reply with a quote and our suggestions.' : 'On the next screen you send your request to us on WhatsApp or by email, and we reply with a quote and our suggestions.'} Nothing is booked until you confirm it with us.</p>
@@ -1856,7 +2005,10 @@ function tourText(ref, f) {
       expsAt(id).forEach((x) => out.push(`   • ${X[x].name}`));
     });
   }
-  out.push(`Starting point (pickup and drop-off): ${pickupLabel()}${S.pickup.id === 'pin' ? ' ' + mapsLink(S.pickup) : ''}`);
+  // A round trip keeps its one line; a tour that ends somewhere else says both ends.
+  const at = (p) => (p.id === 'pin' ? ' ' + mapsLink(p) : '');
+  if (S.finish) out.push(`Start (pickup): ${pickupLabel()}${at(S.pickup)}`, `End (drop-off): ${finishLabel()}${at(S.finish)}`);
+  else out.push(`Starting point (pickup and drop-off): ${pickupLabel()}${at(S.pickup)}`);
   // Changed: the vehicle is our suggestion for the group size, not the guest's choice.
   out.push(
     `Start date: ${S.start ? fmtLong(dateAt(0)) : 'flexible, not chosen yet'}`,
@@ -2077,6 +2229,7 @@ const travTxt = () =>
 function setMode(m) {
   if (S.mode === m) return;
   if (picking) stopPin();
+  stopChoose(false);
   closeCard();
   browsing = false;
   S.mode = m;
@@ -2163,7 +2316,7 @@ function viewTransfer() {
     b = trPt('to');
   if (a && b) {
     view = 'route';
-    if (zooming) return void (redo = true); // see fit()
+    if (zooming()) return void (redo = true); // see fit()
     map.invalidateSize({ pan: false });
     map.fitBounds(
       L.latLngBounds([
@@ -2405,8 +2558,6 @@ async function sendTransfer(btn) {
    things to do through the dialog (`draft`, toggleExp). */
 const PLUS =
   '<svg class="i-pl" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>';
-const PIN_ICON =
-  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21z"></path><circle cx="12" cy="9.5" r="2.5"></circle></svg>';
 const ZIN = 8.75; // from this zoom on, every place shows its photo and its name again
 const cards = $('#cards');
 // The card at the start of a row of cards: the one in view.
@@ -2493,6 +2644,7 @@ $('#shTrip').onclick = () => {
 // photo onto the map); a tap on that photo, or on a place in the trip, opens the place's dialog.
 // Wider screens have no row of place cards, so a click opens the dialog at once.
 function tapPlace(id) {
+  if (choosing) return chooseAt(id);
   if (S.mode !== 'tour' || !phone() || (focusId === id && !sheet.hidden) || tripIdx(id) > -1) return openDest(id);
   browsing = true; // (with a trip started: the place cards come back)
   focusId = id;
@@ -2501,6 +2653,7 @@ function tapPlace(id) {
 }
 // The round button at the top left: one step back.
 $('#backBtn').onclick = () => {
+  if (choosing) return stopChoose();
   if (S.mode === 'tour' && browsing && S.stops.length) return $('#shTrip').click();
   goService('home', true);
 };
@@ -2523,6 +2676,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (!mbg.hidden) closeQuote();
     else if (picking) stopPin();
+    else if (choosing) stopChoose();
     else if (!card.hidden) closeCard();
   }
   // "/" jumps to the tour planner's search.

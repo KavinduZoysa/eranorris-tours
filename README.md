@@ -65,7 +65,7 @@ each one `true` under `confirmed` in `site.config.mjs` once checked.
 | `address` | "Based in Hikkaduwa, Sri Lanka" (footer + structured data), or set `address: null` | `site.config.mjs → address` |
 | `shuttleService` | Driver meets guests in the arrivals hall; you aim to reach the airport 3 h before a departure (the transfer form says both) | `SHUTTLE_TIMING` |
 | `vehicles` | Toyota Prius (3), KDH van (7), Coaster (20); children count towards capacity | `VEHICLES` |
-| `pickups` | You collect from all 7 listed places, incl. Colombo Port and Mattala airport | `PICKUPS` |
+| `pickups` | A tour can start and end at any of the 5 `PICKUPS` places (incl. Colombo Port and Mattala airport) or any of the 16 places, and may end somewhere else than it starts | `PICKUPS`, `DESTS` |
 | `hotelOptions` | The quote form offers Budget / Mid-range / Luxury hotels: confirm you arrange hotels | `src/js/app.js → openQuote` |
 | `destinationCopy` | 16 descriptions, suggested nights and seasons (e.g. Trincomalee May–Sep) | `DESTS` |
 | `experiences` | Each "Things to do" item is something you offer or arrange, and its text is right (see `source` on each) | `src/data/experiences.mjs` |
@@ -291,8 +291,8 @@ views of one saved state (`S` in `src/js/app.js`, stored in the browser as `eran
 |---|---|---|
 | 1. Start | The map, the heading "Let's plan your Sri Lanka tour." and one instruction. Markers pulse softly twice. No trip panel, no open place. | `.overlay`, `#guide` |
 | 2. Explore | Choosing a marker (or a search result) opens the place as a dialog: photo, text, facts, "Things to do" with tick boxes, **Add to my tour** and **Close**. | `#dback > #dcard` |
-| 3. Trip | After "Add to my tour" the dialog closes, a message says "Kandy added to your tour", and the compact trip panel appears: starting point, numbered places, **+ Add another place**, **Finish planning**. | `#trip` |
-| 4. Review | "Your Sri Lanka tour is taking shape!": starting point, places in order with nights and chosen experiences, drive estimates, **Edit my tour** / **Continue**. | `#mbg`, `openReview()` |
+| 3. Trip | After "Add to my tour" the dialog closes, a message says "Kandy added to your tour", and the compact trip panel appears: **Start** and **End** (chosen on the map), numbered places, **+ Add another place**, **Finish planning**. | `#trip` |
+| 4. Review | "Your Sri Lanka tour is taking shape!": the start, places in order with nights and chosen experiences, drive estimates, then the end ("Back to · …" for a round trip), **Edit my tour** / **Continue**. | `#mbg`, `openReview()` |
 | 5. Details | Start date (optional), guests, name, email, WhatsApp/phone, **Send my tour request**. | `#mbg`, `openDetails()` |
 
 Phones run the same steps on the map itself, with sheets in place of the panels: see
@@ -305,10 +305,12 @@ Rules that the code and tests keep:
   ticked in the dialog of a place that isn't in the trip wait (`draft` in `app.js`) and are
   kept only when the place is added. For a place already in the trip, ticks apply at once.
 - **No duplicates:** a place in the trip shows "In your tour" and "Remove from my tour".
-- **Starting point ≠ places to visit.** The starting point is `S.pickup` (where the trip begins
-  and ends); the places are `S.stops`. The first place added is never taken as the starting
-  point. "Finish planning" asks for the starting point if it is missing and puts the visitor
-  on that field. "Or drop a pin on the map" covers places that are not in the list.
+- **Start and end ≠ places to visit.** The start is `S.pickup` and the end is `S.finish`
+  (`null`: back at the start, a round trip); the places are `S.stops`. A start or an end is one
+  of the 16 places, one of the 5 `PICKUPS` (the two airports, Colombo, Negombo, the port) or a
+  pin. The first place added is never taken as the start. Both are chosen on the map, like the
+  places: see [Choosing the start and end](#choosing-the-start-and-end). "Finish planning" asks
+  for the start if it is missing, and opens the map for it.
 - **The guidance line** (`#guide`) changes with the state: choose a place → "Great! Now choose
   another place, or set your starting point." → "…choose Finish planning…".
 - **The trip panel stays small:** names, nights and a count of experiences. Places can be
@@ -328,6 +330,39 @@ Rules that the code and tests keep:
   open it at "Things to do".
 - **Without JavaScript** (or if the script fails) the main page still shows both service
   cards (without their buttons), a note with WhatsApp and email links, and the place list.
+
+### Choosing the start and end
+
+The trip has two rows, **Start** and **End** (on phones, two halves under the photos). The End
+says "Same as start" until another end is chosen. A row (or the guide's "set your starting
+point", or "Finish planning" without a start) opens the map to choose (`startChoose()` in
+`app.js`):
+
+1. A bar asks "Where does your tour start?" (or "end?") and explains the two kinds of marker:
+   round **places**, and square **airports and cities** (the 5 `PICKUPS`, on the map only now,
+   with their names: `hubMarkers`). Every place shows, whatever filter was on.
+2. They blink in turns: the places, then the squares, four times, then each keeps a steady
+   ring. With "reduce motion" there is only the steady ring.
+3. One tap or click on a place or a square (or Enter on it, or a search result) sets it. There
+   is no place dialog. A message says "Starting point set · Kandy" or "End point set · Galle".
+   A tap on the Start or End flag chooses that place (the start again: a round trip).
+4. The bar also has **Drop a pin** (then a tap on the map), **Same as start** (the end only)
+   and **Cancel**. Esc and, on phones, the round back button also leave without a change.
+5. Wide screens (over 1100 px): the bar lies in the sea under the search box, and the row
+   being chosen is marked in the trip panel. Smaller screens: the heading, the search and the
+   trip step aside, the bar lies along the bottom of the map, and the island is fitted above
+   it (phones held sideways: the bar is a column on the left, the island to its right).
+   Phones: the bar is the sheet, the island is bigger than above the trip sheet, and the
+   places show their names. Nothing lies under the bar (checked at 1440, 1024 × 700, 820, 844 × 390, 390 and 320 px).
+
+On the map the start is a diamond flag ("Start & end · CMB Airport" for a round trip). An end
+somewhere else gets its own flag ("End · Galle"; phones show only the words Start and End), and
+the last leg is drawn like the others, not dashed. A tour can start at its first place or end
+at its last: then there is no leg there. "Shortest route" keeps the end in mind. The review
+says "End point · Galle" instead of "Back to · CMB Airport", and the request says
+`Start (pickup): …` and `End (drop-off): …` (a round trip keeps its one line,
+`Starting point (pickup and drop-off): …`). Saved trips from before November 2026 that started
+at "Kandy" or "Galle" (`kandy-p`, `galle-p`) now start at those places.
 
 ## Mobile and desktop behaviour
 
@@ -385,7 +420,7 @@ A place opens as the dialog with tick boxes, on every screen size.
 |---|---|---|
 | The two services | main page | the heading, then "Plan a tour" and "Airport transfer", each one row to tap |
 | Place cards (`#sheet`) | tour planner, no place in the trip yet (or after "Add") | one row of cards to swipe: photo, type, name, and + to add the place at once |
-| The trip (`#trip`) | a place is in the trip | closed: the places as a row of photos, the start, and "Finish planning". Open (tap the title): the full list to change the start, the order and the places |
+| The trip (`#trip`) | a place is in the trip | closed: the places as a row of photos, Start and End side by side, and "Finish planning". Open (tap the title): the full list to change the start, the end, the order and the places |
 | The transfer card (`#tcard`) | airport shuttle | one box with two rows, A (pickup) and B (drop-off), then the drive estimate and "Finish planning". A row shows the short name of what was chosen (`.tf-v`). The list of places lies over the whole row and is not seen, so a tap anywhere on the row opens it |
 
 **How a visitor plans a tour**
@@ -396,7 +431,8 @@ A place opens as the dialog with tick boxes, on every screen size.
 3. Tick what you'd like to do, then press "Add to my tour". The dialog closes and the trip sheet
    shows. ("Close" adds nothing.)
 4. Or press + on a card: the place is added at once, with nothing ticked.
-5. "Finish planning" needs a starting point. If there is none, the trip opens on that field.
+5. "Finish planning" needs a start. If there is none, the map opens to choose it. Start and
+   End are chosen on the map: see [Choosing the start and end](#choosing-the-start-and-end).
 6. Review ("Your tour", step 1 of 2) is a full sheet: one line of totals (places, nights,
    km), then the trip as a plain list from the start to the end, with − and + for the nights
    of each place. "Edit my tour" opens the full trip list; the round back button returns to the map.
@@ -422,7 +458,9 @@ details step has only the send button at the bottom (the round arrow is the way 
   still lists each one with a remove button.
 - Opening a place never moves or zooms the map.
 - Leaflet ignores a new map view while a zoom animation is still running. So a view asked for
-  then (for example "Back", then at once "Plan a tour") is set when the animation ends.
+  then (for example "Back", then at once "Plan a tour") is set when the animation ends. The
+  test is Leaflet's own `map._animatingZoom`: counting its "zoomanim" and "zoomend" events was
+  not enough, as two animations can start at once (a saved trip, on a phone).
 - Links work as before: `/#place=<id>`, `/#experiences=<id>` and `/#exp=<experience id>` open
   the place's dialog; `/#add=<id>` adds it and shows the trip sheet.
 - The page still scrolls. A swipe on the sheet moves the page; one finger on the map moves the

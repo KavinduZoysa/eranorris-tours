@@ -14,7 +14,7 @@
 // Phones (up to 600px wide) show the same three views as a full-height map with a sheet over its
 // lower part: #sheet (place cards) and the trip panel. A place opens as the same dialog (#dcard)
 // as on wider screens. See "Phones: the map is the menu" in README.md.
-import { CATS, DESTS, PICKUPS, TRANSFER_GROUPS, TRANSFER_PLACES } from '../data/destinations.mjs';
+import { CATS, DESTS, TRANSFER_GROUPS, TRANSFER_PLACES } from '../data/destinations.mjs';
 import { brand, esc, menu, picture, waLink } from './layout.mjs';
 
 // Inline in <head>, before first paint: a visitor who comes back to a trip or transfer in
@@ -151,25 +151,27 @@ export function homeBody(ctx) {
     </div>
     <div class="map-fallback" role="note"><b>The planner isn’t available</b>It needs JavaScript and the interactive map. You can still <a href="#places">browse all ${DESTS.length} places</a> below. To plan a private tour or request an airport or private transfer, message us on <a href="${waLink(ctx, `Hello ${site.name}, I’d like to plan a private tour or request a transfer in Sri Lanka.`)}" target="_blank" rel="noopener">WhatsApp</a> or email <a href="mailto:${esc(site.contact.email)}">${esc(site.contact.email)}</a>.</div>
     <div class="pinbanner" id="pinBanner" hidden><span id="pinTxt">Click the map to set your starting point</span><button id="pinCancel">Cancel</button></div>
+    <div class="choosebar" id="chooseBar" role="group" aria-labelledby="chTitle" hidden>
+      <p class="ch-t" id="chTitle" tabindex="-1">Where does your tour start?</p>
+      <p class="ch-e" id="chErr" hidden>Please choose where we pick you up, then press “Finish planning” again.</p>
+      <p class="ch-k"><span class="k-pl" aria-hidden="true"></span>Places <span class="k-hub" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"></path></svg></span>Airports and cities</p>
+      <div class="ch-a"><button type="button" class="btn ghost" id="chSame" hidden>Same as start</button><button type="button" class="btn ghost" id="chPin">Drop a pin</button><button type="button" class="btn ghost" id="chCancel">Cancel</button></div>
+    </div>
 
     <aside class="trip" id="trip" aria-labelledby="tripH" hidden>
       <h2 class="trip-h" id="tripH"><button type="button" class="trip-tg" id="tripTg" aria-expanded="true" aria-controls="tripBody"><span class="t">Your tour</span><span class="c" id="tripCount"></span>${CHEVRON}</button></h2>
       <div class="trip-q">
         <ul class="trip-strip" id="tripStrip" aria-label="Your places, in order"></ul>
-        <button type="button" class="trip-start" id="tripStart">Starting point</button>
+        <div class="trip-ends"><button type="button" class="trip-start" data-end="start">Start</button><button type="button" class="trip-start" data-end="end">End</button></div>
       </div>
       <div class="trip-b" id="tripBody">
         <section class="trip-sec" aria-labelledby="tsStart">
-          <h3 class="tagl" id="tsStart">Starting point</h3>
-          <label class="field">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21z"></path><circle cx="12" cy="9.5" r="2.5"></circle></svg>
-            <select id="pkSel" aria-labelledby="tsStart" aria-describedby="pkNote">
-              <option value="" disabled selected>Choose where we pick you up</option>
-              ${PICKUPS.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('\n              ')}
-            </select>
-          </label>
-          <p class="hint" id="pkNote">Where should we pick you up? We bring you back here at the end.</p>
-          <div class="pk-alt"><button type="button" class="linkbtn" id="pinBtn">Or drop a pin on the map</button></div>
+          <h3 class="tagl" id="tsStart">Start and end</h3>
+          <div class="ends">
+            <button type="button" class="end-row" data-end="start" aria-describedby="pkNote">Start</button>
+            <button type="button" class="end-row" data-end="end" aria-describedby="pkNote">End</button>
+          </div>
+          <p class="hint" id="pkNote">Choose where your tour starts and ends on the map.</p>
         </section>
         <section class="trip-sec" aria-labelledby="tsPlaces">
           <div class="trip-sec-h"><h3 class="tagl" id="tsPlaces">Places to visit</h3><button type="button" class="linkbtn" id="optBtn" hidden>Shortest route</button></div>

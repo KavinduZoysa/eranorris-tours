@@ -24,7 +24,7 @@ const CONFIRM_NOTES = {
   address: 'the business location shown in the footer (or set address: null)',
   shuttleService: 'SHUTTLE_TIMING: the driver meets guests in arrivals; at the airport 3 h before a departure',
   vehicles: 'VEHICLES: the models and passenger capacities you operate',
-  pickups: 'PICKUPS: you collect from every listed place (incl. Colombo Port, Mattala)',
+  pickups: 'a tour starts and ends at any PICKUPS place (incl. Colombo Port, Mattala) or any of the 16 places, and may end somewhere else than it starts',
   hotelOptions: 'the quote form’s hotel choices (Budget / Mid-range / Luxury) are services you offer',
   destinationCopy: 'the 16 destination descriptions, suggested nights and seasons',
   experiences: 'src/data/experiences.mjs: each one is offered/arranged, and its text is right',
