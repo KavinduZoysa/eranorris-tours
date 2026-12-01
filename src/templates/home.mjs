@@ -14,7 +14,7 @@
 // Phones (up to 600px wide) show the same three views as a full-height map with a sheet over its
 // lower part: #sheet (place cards) and the trip panel. A place opens as the same dialog (#dcard)
 // as on wider screens. See "Phones: the map is the menu" in README.md.
-import { CATS, DESTS, TRANSFER_GROUPS, TRANSFER_PLACES } from '../data/destinations.mjs';
+import { CATS, DESTS } from '../data/destinations.mjs';
 import { brand, esc, menu, picture, waLink } from './layout.mjs';
 
 // Inline in <head>, before first paint: a visitor who comes back to a trip or transfer in
@@ -44,13 +44,14 @@ const BACK = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke
 const PLANE = `<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"></path></svg>`;
 const SWAP = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4v16m0 0-3.5-3.5M7 20l3.5-3.5M17 20V4m0 0-3.5 3.5M17 4l3.5 3.5"></path></svg>`;
 
-// The same list of places for "Pickup location" and "Drop-off location" (TRANSFER_PLACES).
-function placeOptions(placeholder) {
-  const groups = Object.entries(TRANSFER_GROUPS)
-    .map(([g, label]) => `<optgroup label="${esc(label)}">${TRANSFER_PLACES.filter((p) => p.group === g).map((p) => `<option value="${p.id}">${esc(p.label)}</option>`).join('')}</optgroup>`)
-    .join('');
-  return `<option value="" disabled selected>${placeholder}</option>${groups}<option value="pin">Somewhere else: drop a pin on the map</option>`;
-}
+// A transfer's pickup (A) or drop-off (B): a row that opens the map to choose it (app.js:
+// startChoose), as the tour's Start and End do. The label names the row; the button says what
+// was chosen (.tf-v, written by renderTransfer; the page starts with what to do).
+const trRow = (k, id, ab, word, ask) => `<div class="tf" id="tf${id}">
+          <label for="t${id}" id="t${id}L"><b class="ab" aria-hidden="true">${ab}</b><span>${word}<span class="tf-x"> location</span></span></label>
+          <button type="button" class="field tf-c" id="t${id}" data-end="${k}" aria-labelledby="t${id}L t${id}V" aria-describedby="t${id}Err"><span class="tf-v none" id="t${id}V">${ask}</span><span class="chg" aria-hidden="true">Choose</span></button>
+          <p class="err" id="t${id}Err" role="alert" hidden></p>
+        </div>`;
 
 // One card per service on the main page. The pictures are drawn from what the map already
 // uses (place photos, the airport marker, the dotted route), so the two cards belong together.
@@ -131,19 +132,11 @@ export function homeBody(ctx) {
         <h2 class="tagl" id="tcH"><span class="svc-l">Your transfer</span><span class="svc-sh">Airport transfer</span></h2>
         <p class="tc-hint">Tap a place on the map to set A or B.</p>
         <!-- Phones: the two rows sit in one box. A row shows the short name of what was chosen
-             (.tf-v); the list itself lies over the whole row, unseen, so a tap anywhere opens it. -->
+             (.tf-v); its button lies over the whole row, so a tap anywhere opens the map. -->
         <div class="tfs">
-        <div class="tf" id="tfFrom">
-          <label for="tFrom"><b class="ab" aria-hidden="true">A</b><span>Pickup<span class="tf-x"> location</span></span></label>
-          <div class="field"><select id="tFrom" aria-describedby="tFromErr">${placeOptions('Choose where we pick you up')}</select><span class="tf-v" id="tFromV" aria-hidden="true"></span></div>
-          <p class="err" id="tFromErr" role="alert" hidden></p>
-        </div>
+        ${trRow('from', 'From', 'A', 'Pickup', 'Choose where we pick you up')}
         <button type="button" class="tswap" id="tSwap" aria-label="Swap pickup and drop-off" disabled>${SWAP}</button>
-        <div class="tf" id="tfTo">
-          <label for="tTo"><b class="ab" aria-hidden="true">B</b><span>Drop-off<span class="tf-x"> location</span></span></label>
-          <div class="field"><select id="tTo" aria-describedby="tToErr">${placeOptions('Choose where we take you')}</select><span class="tf-v" id="tToV" aria-hidden="true"></span></div>
-          <p class="err" id="tToErr" role="alert" hidden></p>
-        </div>
+        ${trRow('to', 'To', 'B', 'Drop-off', 'Choose where we take you')}
         </div>
         <p class="tsum" id="tSum" aria-live="polite" hidden></p>
         <div class="t-acts"><button type="button" class="linkbtn mut" id="tClear" hidden>Clear</button><button type="button" class="btn primary" id="tGo">Finish planning</button></div>

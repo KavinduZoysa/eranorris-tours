@@ -876,7 +876,8 @@ html[data-svc="sh"] .overlay{position:relative;left:auto;right:auto;top:auto;mar
   .tf .ab{position:absolute;left:16px;top:18px;width:28px;height:28px;font:700 13px/1 var(--sans)}
   .tf-x{display:none}
   .tf .field,.tf .field:focus-within,.tf.bad .field{position:static;display:block;height:auto;padding:0;border:0;border-radius:0;background:none;box-shadow:none}
-  .tf .field select{position:absolute;inset:0;width:100%;height:100%;opacity:0}
+  .tf-c::after{content:'';position:absolute;inset:0;border-radius:19px} /* the whole row opens the map (the swap button lies above it) */
+  .tf-c .chg{display:none}
   .tf-v{display:block;margin-top:2px;font-size:16px;font-weight:600;line-height:20px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .tf-v.none{font-weight:500;color:var(--link)}
   .tf:focus-within{outline:2px solid var(--focus);outline-offset:-2px;border-radius:19px}
@@ -976,6 +977,17 @@ html[data-svc="sh"] .overlay{position:relative;left:auto;right:auto;top:auto;mar
 .ch-a{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .ch-a .btn{height:40px;padding:0 14px;font-size:14px}
 .ch-a #chCancel{margin-left:auto}
+
+/* A transfer's A and B: the same rows, chosen on the map (the lists are gone). */
+.tf-c{width:100%;font:inherit;color:var(--text);text-align:left;cursor:pointer}
+@media (min-width:601px){ /* phones keep their own row text (.tf-v in the phone part) */
+  .tf-c .tf-v{display:block;flex:1;min-width:0;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tf-c .tf-v.none{color:var(--text-muted)}
+}
+.tf-c .chg{flex:none;font-size:13px;font-weight:600;color:var(--link)}
+.tf-c:focus-visible{outline:none} /* the field's own ring shows focus */
+.tf-c.now{border-color:var(--primary);box-shadow:0 0 0 3px rgba(22,125,145,.18)}
+@media (min-width:1101px){html[data-svc="sh"] .choosing .tcard{display:none}} /* wide screens: the bar takes the card's place */
 
 /* On the map: the airports, Colombo, Negombo and the port are squares (only while choosing). */
 .pin.hub{--c:var(--ivory);cursor:pointer}

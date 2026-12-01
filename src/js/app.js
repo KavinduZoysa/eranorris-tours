@@ -890,9 +890,10 @@ function renderPickupMarker() {
   trMarkers = [];
   const sh = S.mode === 'shuttle';
   AIRPORT_IDS.forEach((id) => {
-    const m = airMarkers[id];
-    if (sh && !map.hasLayer(m)) m.addTo(map);
-    else if (!sh && map.hasLayer(m)) map.removeLayer(m);
+    const m = airMarkers[id],
+      on = sh && !choosing; // while choosing A or B, the airports are squares like the cities (hubMarkers)
+    if (on && !map.hasLayer(m)) m.addTo(map);
+    else if (!on && map.hasLayer(m)) map.removeLayer(m);
   });
   if (sh) return renderTrMarkers();
   if (S.mode !== 'tour' || !S.pickup) return;
@@ -1569,29 +1570,44 @@ function setFinish(p) {
 // round back button leave everything as it was.
 const chooseBar = $('#chooseBar');
 let chooseRet = null; // what had focus before: it gets it back
+// The four things chosen this way: the tour's start and end, a transfer's pickup (A) and drop-off (B).
+const CHOOSE = {
+  start: 'Where does your tour start?',
+  end: 'Where does your tour end?',
+  from: 'Where should we pick you up?',
+  to: 'Where should we take you?',
+};
+const forTr = (w) => w === 'from' || w === 'to';
+const endRows = (w) => document.querySelectorAll(w ? `[data-end="${w}"]` : '[data-end]'); // in the trip, or in the transfer card
 function startChoose(which) {
-  if (S.mode !== 'tour') return;
+  if (S.mode !== (forTr(which) ? 'shuttle' : 'tour')) return;
   if (picking) stopPin();
   closeCard();
   if (!choosing) chooseRet = document.activeElement;
   choosing = which;
-  $('#chTitle').textContent = which === 'start' ? 'Where does your tour start?' : 'Where does your tour end?';
-  $('#chErr').hidden = !(which === 'start' && pkErr && !S.pickup);
+  $('#chTitle').textContent = CHOOSE[which];
+  // "Finish planning" was pressed with this one missing: say so.
+  const miss = forTr(which) ? tErr[which] && !S.tr[which] : which === 'start' && pkErr && !S.pickup;
+  $('#chErr').textContent = forTr(which)
+    ? `Please choose a ${TWORD[which].toLowerCase()} location, then press “Finish planning” again.`
+    : 'Please choose where we pick you up, then press “Finish planning” again.';
+  $('#chErr').hidden = !miss;
   $('#chSame').hidden = which !== 'end';
   chooseBar.hidden = false;
   mapwrap.classList.remove('pulse');
   mapwrap.classList.add('choosing'); // phones: the sheets step aside (app.css)
-  trip.querySelectorAll('[data-end]').forEach((b) => b.classList.toggle('now', b.dataset.end === which));
+  endRows().forEach((b) => b.classList.toggle('now', b.dataset.end === which));
+  renderPickupMarker(); // a transfer: its airport markers make way for the squares
   PICKUPS.forEach((h) => hubMarkers[h.id].addTo(map));
   renderPins();
   syncTripH();
   if ((stacked() || sideLayout.matches) && view === 'overview') fit(); // the island is fitted beside the bar (phones: bigger than above the sheet)
-  if (isNarrow()) window.scrollTo({ top: 0, behavior: reduceMotion() ? 'auto' : 'smooth' });
+  if (isNarrow() || stacked()) window.scrollTo({ top: 0, behavior: reduceMotion() ? 'auto' : 'smooth' });
   $('#chTitle').focus({ preventScroll: true });
 }
 // Focus goes back to what opened the map (a row, or "Finish planning"), else to the row.
 function endFocus(el, which) {
-  const row = [...trip.querySelectorAll(`[data-end="${which}"]`)].find((b) => b.offsetParent !== null);
+  const row = [...endRows(which)].find((b) => b.offsetParent !== null);
   const to = el && document.contains(el) && el.offsetParent !== null ? el : row;
   if (to) focusQuiet(to);
 }
@@ -1602,8 +1618,9 @@ function stopChoose(back = true) {
   choosing = chooseRet = null;
   chooseBar.hidden = true;
   mapwrap.classList.remove('choosing');
-  trip.querySelectorAll('[data-end].now').forEach((b) => b.classList.remove('now'));
+  endRows().forEach((b) => b.classList.remove('now'));
   PICKUPS.forEach((h) => map.removeLayer(hubMarkers[h.id]));
+  renderPickupMarker();
   renderPins();
   syncTripH();
   if ((stacked() || sideLayout.matches) && view === 'overview') fit();
@@ -1612,9 +1629,22 @@ function stopChoose(back = true) {
 function chooseLoc(loc) {
   const which = choosing,
     ret = chooseRet;
-  stopChoose(false);
-  if (which === 'start') setPickup(loc);
-  else setFinish(loc);
+  if (forTr(which)) {
+    // A transfer needs both ends: with the other one still missing, the map asks for it next.
+    // (The same place as the other end makes the two change places: setTr.)
+    const o = which === 'from' ? 'to' : 'from',
+      swap = !!S.tr[o] && loc.id !== 'pin' && S.tr[o].id === loc.id;
+    if (!(swap ? S.tr[which] : S.tr[o])) {
+      setTr(which, loc);
+      return startChoose(o);
+    }
+    stopChoose(false);
+    setTr(which, loc);
+  } else {
+    stopChoose(false);
+    if (which === 'start') setPickup(loc);
+    else setFinish(loc);
+  }
   endFocus(ret, which);
 }
 const chooseAt = (id) => chooseLoc({ id });
@@ -1628,7 +1658,7 @@ $('#chSame').onclick = () => {
 $('#chPin').onclick = () => {
   const w = choosing;
   stopChoose(false);
-  startPin(w === 'start' ? 'tour' : 'end');
+  startPin(w === 'start' ? 'tour' : w); // 'end', 'from' or 'to'
 };
 function startPin(t) {
   pinTarget = t === 'from' || t === 'to' || t === 'end' ? t : 'tour'; // 'tour': the tour's start; 'end': its end
@@ -1703,9 +1733,9 @@ const GUIDE = {
   s2: 'Great! Now choose another place, or <button type="button" class="linkbtn" data-start>set your starting point</button>.',
   s3: 'Add more places from the map, or choose <b>Finish planning</b> when your tour looks right.',
   // airport shuttle
-  t0: 'Choose your pickup and drop-off, from the list or on the map.',
-  ta: 'Now choose your drop-off location, from the list or on the map.',
-  tb: 'Now choose your pickup location, from the list or on the map.',
+  t0: 'Choose your pickup and drop-off on the map.',
+  ta: 'Now choose your drop-off location on the map.',
+  tb: 'Now choose your pickup location on the map.',
   t2: 'Your transfer is set. Choose <b>Finish planning</b> when it looks right.',
 };
 function renderGuide() {
@@ -2276,7 +2306,7 @@ function renderMode() {
 /* airport shuttle and private transfers (changed): exactly two locations, a pickup (A) and a
    drop-off (B), then a few travel details. Its state is S.tr. Nothing here reads or writes the
    tour's places, starting point or experiences, and the tour never touches S.tr. */
-const TSEL = { from: $('#tFrom'), to: $('#tTo') };
+const TSEL = { from: $('#tFrom'), to: $('#tTo') }; // the A and B rows (buttons: they open the map to choose)
 const TWORD = { from: 'Pickup', to: 'Drop-off' };
 const TBADGE = { from: 'A · Pickup', to: 'B · Drop-off' };
 const tBadge = (k) => (phone() ? (k === 'from' ? 'A' : 'B') : TBADGE[k]); // phones: the letter only
@@ -2331,15 +2361,11 @@ function viewTransfer() {
     );
   } else if (view === 'route') fit();
 }
-Object.entries(TSEL).forEach(([k, sel]) =>
-  sel.addEventListener('change', () => {
-    const v = sel.value;
-    if (v === 'pin') {
-      renderTransfer(); // the list goes back to what was chosen; the map takes over
-      startPin(k);
-    } else if (TL[v]) setTr(k, { id: v });
-  }),
-);
+// A and B (rows in the transfer card) are chosen on the map, as the tour's Start and End.
+$('#tcard').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-end]');
+  if (b) startChoose(b.dataset.end);
+});
 $('#tSwap').onclick = () => {
   [S.tr.from, S.tr.to] = [S.tr.to, S.tr.from];
   update();
@@ -2359,29 +2385,21 @@ $('#tGo').onclick = () => {
   tErr = { from: !S.tr.from, to: !S.tr.to };
   if (!tErr.from && !tErr.to) return openTrReview();
   renderTransfer();
-  TSEL[tErr.from ? 'from' : 'to'].focus();
+  startChoose(tErr.from ? 'from' : 'to'); // the map opens for the missing one, with the reason
 };
 function renderTransfer() {
   if (S.mode !== 'shuttle') return;
-  for (const [k, sel] of Object.entries(TSEL)) {
+  for (const [k, row] of Object.entries(TSEL)) {
     const p = S.tr[k];
-    // A dropped pin shows in the list as "Pin near …".
-    let o = sel.querySelector('option[value="here"]');
-    if (p && p.id === 'pin') {
-      if (!o) sel.insertBefore((o = new Option('', 'here')), sel.querySelector('option[value="pin"]'));
-      o.textContent = pinName(p);
-    } else if (o) o.remove();
-    sel.value = !p ? '' : p.id === 'pin' ? 'here' : p.id;
-    // Phones: the row shows the short name, or what to do when nothing is chosen yet.
-    const shown = $(`#${sel.id}V`);
-    shown.textContent = p ? trLabel(k) : `Choose ${TWORD[k].toLowerCase()}`;
+    // The row says what was chosen (phones: the short name), or what to do when nothing is yet.
+    const shown = $(`#${row.id}V`);
+    shown.textContent = p ? (phone() ? trLabel(k) : trFull(k)) : phone() ? `Choose ${TWORD[k].toLowerCase()}` : k === 'from' ? 'Choose where we pick you up' : 'Choose where we take you';
     shown.classList.toggle('none', !p);
+    row.querySelector('.chg').textContent = p ? 'Change' : 'Choose';
     const miss = tErr[k] && !p,
-      err = $(`#${sel.id}Err`),
+      err = $(`#${row.id}Err`),
       msg = miss ? `Please choose a ${TWORD[k].toLowerCase()} location` : '';
-    sel.closest('.tf').classList.toggle('bad', miss);
-    if (miss) sel.setAttribute('aria-invalid', 'true');
-    else sel.removeAttribute('aria-invalid');
+    row.closest('.tf').classList.toggle('bad', miss);
     if (err.textContent !== msg) err.textContent = msg;
     err.hidden = !miss;
   }
@@ -2428,6 +2446,7 @@ function renderTrMarkers() {
         S.tr[k] = { id: 'pin', lat: ll.lat, lng: ll.lng };
         update();
       });
+    m.on('click', () => choosing && chooseLoc(S.tr[k])); // while choosing: this end's place (as the tour's flags)
     trMarkers.push(m);
   }
 }

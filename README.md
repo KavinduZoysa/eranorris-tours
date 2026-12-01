@@ -251,8 +251,8 @@ activities, no vehicle choice, no price.
 
 | Step | What the visitor sees | Where it is |
 |---|---|---|
-| 1. Start | "Where would you like to go?", one instruction, and one card with two lists: **Pickup location** and **Drop-off location**. | `#tcard` |
-| 2. Choose | Each location comes from its list, or from the map: a marker opens the place dialog with **Set as pickup** / **Set as drop-off** (nothing is chosen until one is pressed). The map shows A, B and a line between them. A swap button changes them over. | `#tFrom`, `#tTo`, `#dcard` |
+| 1. Start | "Where would you like to go?", one instruction, and one card with two rows: **Pickup location** (A) and **Drop-off location** (B). Each opens the map to choose it. | `#tcard` |
+| 2. Choose | A row opens the map to choose, as the tour's Start and End do (see [Choosing the start and end](#choosing-the-start-and-end)): one tap on a place or a square sets it, and while the other end is still missing the map goes straight on to it. A marker tapped outside that mode still opens the place dialog with **Set as pickup** / **Set as drop-off**. The map shows A, B and a line between them. A swap button changes them over. | `#tFrom`, `#tTo`, `#dcard` |
 | 3. Summary | With both chosen, the card says "CMB Airport to Galle: about 4h 40m, 185 km (estimate)" and the map zooms to the transfer. **Finish planning**. | `#tSum` |
 | 4. Review | "Your transfer request": the pickup and the drop-off, with the estimated drive. **Edit locations** / **Continue**. The same step as a tour's review. | `#mbg`, `openTrReview()` |
 | 5. Details | Travel date and pickup time (both may be left empty), passengers, name, email, WhatsApp/phone; optional flight, luggage and notes. A and B stay in view. **Back** / **Send my transfer request**. | `#mbg`, `openTrDetails()` |
@@ -261,11 +261,12 @@ Rules that the code and tests keep:
 
 - **The places** are `TRANSFER_PLACES` in `src/data/destinations.mjs`: the two airports,
   Colombo, Negombo and the cruise terminal (from `PICKUPS`), then the 16 destinations
-  ("hotels in and around …"). Airports come first in the lists and are on the map. "Somewhere
-  else" drops a pin, for either end. No place was added for this.
+  ("hotels in and around …"). The airports are on the map; while A or B is being chosen, so
+  are Colombo, Negombo and the port (squares, with the airports). "Drop a pin" in the bar
+  covers anywhere else, for either end. No place was added for this.
 - **Only two, never the same.** Choosing for one end the place that is already the other end
   makes the two change places. A third place can only replace one of them.
-- **"Finish planning" needs both.** If one is missing it says which, and puts the visitor on it.
+- **"Finish planning" needs both.** If one is missing it says which, and opens the map for it.
 - **No vehicle and no price.** The request names a suggested vehicle for the number of
   passengers, to be confirmed. The guest is told we will confirm availability and send a
   quotation, and that nothing is booked until they confirm.
@@ -364,6 +365,13 @@ says "End point · Galle" instead of "Back to · CMB Airport", and the request s
 `Starting point (pickup and drop-off): …`). Saved trips from before November 2026 that started
 at "Kandy" or "Galle" (`kandy-p`, `galle-p`) now start at those places.
 
+A transfer's **A** and **B** are chosen the same way (since December 2026; they were two
+lists). The rows in the transfer card open the map, and the bar asks "Where should we pick you
+up?" or "Where should we take you?". It has no "Same as start": a transfer needs two different
+ends. After one end is chosen, if the other is still missing, the map goes straight on to it.
+While choosing, the airports turn into squares like the cities, and on wide screens the
+transfer card steps aside for the bar. The request that is sent is the same as before.
+
 ## Mobile and desktop behaviour
 
 Tested at 280–2560 px wide, portrait and landscape, with touch and mouse. (The phone layout was
@@ -421,7 +429,7 @@ A place opens as the dialog with tick boxes, on every screen size.
 | The two services | main page | the heading, then "Plan a tour" and "Airport transfer", each one row to tap |
 | Place cards (`#sheet`) | tour planner, no place in the trip yet (or after "Add") | one row of cards to swipe: photo, type, name, and + to add the place at once |
 | The trip (`#trip`) | a place is in the trip | closed: the places as a row of photos, Start and End side by side, and "Finish planning". Open (tap the title): the full list to change the start, the end, the order and the places |
-| The transfer card (`#tcard`) | airport shuttle | one box with two rows, A (pickup) and B (drop-off), then the drive estimate and "Finish planning". A row shows the short name of what was chosen (`.tf-v`). The list of places lies over the whole row and is not seen, so a tap anywhere on the row opens it |
+| The transfer card (`#tcard`) | airport shuttle | one box with two rows, A (pickup) and B (drop-off), then the drive estimate and "Finish planning". A row shows the short name of what was chosen (`.tf-v`). Its button lies over the whole row, so a tap anywhere on it opens the map to choose |
 
 **How a visitor plans a tour**
 
